@@ -1046,7 +1046,9 @@ namespace cYo.Projects.ComicRack.Viewer
 			contextRating2.Renderer = new MenuRenderer(Resources.StarYellow);
 			IdleProcess.CancelIdle += (object a, CancelEventArgs b) =>
 			{
-				b.Cancel = !IdleProcess.ShouldProcess(this) && !IdleProcess.ShouldProcess(readerForm);
+				//a library window on screen keeps the idle updates going too (1.188): it can stay open while the main window is
+				//minimized (1.4), and its Close Stack bar, title and status bar are only updated when idle
+				b.Cancel = !IdleProcess.ShouldProcess(this) && !IdleProcess.ShouldProcess(readerForm) && !Application.OpenForms.OfType<ComicBrowserForm>().Any(IdleProcess.ShouldProcess);
 			};
 			Program.StartupProgress(TR.Messages["LoadComic", "Opening Files"], 90);
 			Refresh();
