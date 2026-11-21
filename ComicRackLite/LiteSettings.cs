@@ -33,7 +33,9 @@ namespace ComicRackLite
 
 	/// <summary>
 	/// Lite's choices (ComicRackLite.ini) and the page each book was left at (ComicRackLite.books.txt), both in ComicRack's
-	/// settings folder (%APPDATA%\cYo\ComicRack Community Edition).
+	/// settings folder (%APPDATA%\cYo\ComicRack Community Edition). ComicRack reads the books file too (ComicRack 1.189,
+	/// LiteProgress): a book read in Lite shows in its library at the page reached. A line is
+	/// "page|time (UTC ticks)|pictures|last picture shown|path", pictures counted from 0; Lite 1.6 and before wrote "page|time|path".
 	/// </summary>
 	internal sealed class LiteSettings
 	{
@@ -74,7 +76,18 @@ namespace ComicRackLite
 
 		public string LastFolder = "";
 
-		private Dictionary<string, KeyValuePair<int, long>> books;
+		private sealed class BookEntry
+		{
+			public int Page;
+
+			public long When;
+
+			public int Count;
+
+			public int Last;
+		}
+
+		private Dictionary<string, BookEntry> books;
 
 		private bool booksChanged;
 
@@ -213,7 +226,7 @@ namespace ComicRackLite
 			{
 				return;
 			}
-			books = new Dictionary<string, KeyValuePair<int, long>>(StringComparer.OrdinalIgnoreCase);
+			books = new Dictionary<string, BookEntry>(StringComparer.OrdinalIgnoreCase);
 			try
 			{
 				if (!File.Exists(BooksFile))
@@ -222,10 +235,19 @@ namespace ComicRackLite
 				}
 				foreach (string line in File.ReadAllLines(BooksFile))
 				{
-					string[] parts = line.Split(new[] { '|' }, 3);
-					if (parts.Length == 3 && int.TryParse(parts[0], out int page) && long.TryParse(parts[1], out long when))
+					string[] parts = line.Split(new[] { '|' }, 5);
+					if (parts.Length < 3 || !int.TryParse(parts[0], out int page) || !long.TryParse(parts[1], out long when))
 					{
-						books[parts[2]] = new KeyValuePair<int, long>(page, when);
+						continue;
+					}
+					if (parts.Length == 5 && int.TryParse(parts[2], out int count) && int.TryParse(parts[3], out int last))
+					{
+						books[parts[4]] = new BookEntry { Page = page, When = when, Count = count, Last = last };
+					}
+					else
+					{
+						//Lite 1.6 and before: page|time|path
+						books[line.Split(new[] { '|' }, 3)[2]] = new BookEntry { Page = page, When = when, Count = 0, Last = page };
 					}
 				}
 			}
@@ -238,37 +260,59 @@ namespace ComicRackLite
 		public int GetPage(string path)
 		{
 			LoadBooks();
-			return books.TryGetValue(path, out KeyValuePair<int, long> v) ? v.Key : -1;
+			return books.TryGetValue(path, out BookEntry v) ? v.Page : -1;
 		}
 
-		public void SetPage(string path, int page)
+		/// <summary>Notes the spread shown: its first picture (where the book opens again), the book's picture count and the last picture shown.</summary>
+		public void SetPage(string path, int page, int count, int last)
 		{
 			LoadBooks();
-			books[path] = new KeyValuePair<int, long>(page, DateTime.UtcNow.Ticks);
+			books[path] = new BookEntry { Page = page, When = DateTime.UtcNow.Ticks, Count = count, Last = last };
 			booksChanged = true;
 		}
 
-		private void SaveBooks()
+		/// <summary>
+		/// Writes the books file when a page was noted since (Lite 1.7: soon after each page turn, so a ComicRack that is running
+		/// shows the page in its library). The file is written whole and then put in place, so ComicRack never reads half of it.
+		/// </summary>
+		public void SaveBooks()
 		{
 			if (!booksChanged || books == null)
 			{
 				return;
 			}
-			//another Lite window may have saved meanwhile: keep the newer entry of each book
-			Dictionary<string, KeyValuePair<int, long>> mine = books;
-			books = null;
-			LoadBooks();
-			foreach (KeyValuePair<string, KeyValuePair<int, long>> b in mine)
+			try
 			{
-				if (!books.TryGetValue(b.Key, out KeyValuePair<int, long> other) || other.Value < b.Value.Value)
+				//another Lite window may have saved meanwhile: keep the newer entry of each book
+				Dictionary<string, BookEntry> mine = books;
+				books = null;
+				LoadBooks();
+				foreach (KeyValuePair<string, BookEntry> b in mine)
 				{
-					books[b.Key] = b.Value;
+					if (!books.TryGetValue(b.Key, out BookEntry other) || other.When < b.Value.When)
+					{
+						books[b.Key] = b.Value;
+					}
 				}
+				IEnumerable<string> lines = books.OrderByDescending((KeyValuePair<string, BookEntry> b) => b.Value.When).Take(MaxBooks)
+					.Select((KeyValuePair<string, BookEntry> b) => string.Join("|", b.Value.Page, b.Value.When, b.Value.Count, b.Value.Last, b.Key));
+				Directory.CreateDirectory(Folder);
+				string temp = BooksFile + ".tmp";
+				File.WriteAllLines(temp, lines);
+				if (File.Exists(BooksFile))
+				{
+					File.Replace(temp, BooksFile, null);
+				}
+				else
+				{
+					File.Move(temp, BooksFile);
+				}
+				booksChanged = false;
 			}
-			IEnumerable<string> lines = books.OrderByDescending((KeyValuePair<string, KeyValuePair<int, long>> b) => b.Value.Value).Take(MaxBooks)
-				.Select((KeyValuePair<string, KeyValuePair<int, long>> b) => b.Value.Key + "|" + b.Value.Value + "|" + b.Key);
-			File.WriteAllLines(BooksFile, lines);
-			booksChanged = false;
+			catch (Exception)
+			{
+				//the file is busy (ComicRack reading it): written again with the next page
+			}
 		}
 	}
 }

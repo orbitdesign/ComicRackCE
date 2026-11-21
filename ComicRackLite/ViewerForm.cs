@@ -57,6 +57,9 @@ namespace ComicRackLite
 
 		private readonly System.Windows.Forms.Timer resizeTimer = new System.Windows.Forms.Timer { Interval = 120 };
 
+		/// <summary>Writes the page reached a moment after the last turn (see PositionChanged).</summary>
+		private readonly System.Windows.Forms.Timer positionTimer = new System.Windows.Forms.Timer { Interval = 1500 };
+
 		private readonly Renderer renderer;
 
 		/// <summary>ComicRack's paper texture, or null when it has none.</summary>
@@ -481,6 +484,11 @@ namespace ComicRackLite
 				resizeTimer.Stop();
 				ShowCurrent();
 			};
+			positionTimer.Tick += delegate
+			{
+				positionTimer.Stop();
+				settings.SaveBooks();
+			};
 			Controls.Add(view);
 			Controls.Add(topBar);
 
@@ -742,8 +750,19 @@ namespace ComicRackLite
 		{
 			if (source != null && spread.Length > 0 && BookKey != null)
 			{
-				settings.SetPage(BookKey, spread[0]);
+				settings.SetPage(BookKey, spread[0], Count, spread[spread.Length - 1]);
 			}
+		}
+
+		/// <summary>
+		/// The page reached is noted at once and written a moment after the last turn (Lite 1.7), so a ComicRack that is running
+		/// shows it in its library (it watches the books file) without a write for every page flicked past.
+		/// </summary>
+		private void PositionChanged()
+		{
+			SavePosition();
+			positionTimer.Stop();
+			positionTimer.Start();
 		}
 
 		private string NeighborBook(int direction)
@@ -875,6 +894,7 @@ namespace ComicRackLite
 			ShowCurrent();
 			view.ShowPageText(PageText());
 			UpdateUi();
+			PositionChanged();
 		}
 
 		private void Next()
@@ -1384,6 +1404,7 @@ namespace ComicRackLite
 			settings.Save();
 			renderer.Dispose();
 			resizeTimer.Stop();
+			positionTimer.Stop();
 		}
 
 		protected override void OnFormClosed(FormClosedEventArgs e)
