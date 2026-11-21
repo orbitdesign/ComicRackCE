@@ -331,6 +331,9 @@ namespace cYo.Projects.ComicRack.Viewer
 
 		private ReaderForm readerForm;
 
+		/// <summary>Brings the pages read in ComicRack Lite into the library (1.189).</summary>
+		private LiteProgress liteProgress;
+
 		private DockStyle savedBrowserDockStyle;
 
 		private bool savedBrowserVisible;
@@ -1052,6 +1055,14 @@ namespace cYo.Projects.ComicRack.Viewer
 			};
 			Program.StartupProgress(TR.Messages["LoadComic", "Opening Files"], 90);
 			Refresh();
+			//the pages read in ComicRack Lite since (and from now on, while ComicRack runs) show in the library
+			try
+			{
+				liteProgress = LiteProgress.Start(this, books);
+			}
+			catch (Exception)
+			{
+			}
 			foreach (string commandLineFile in Program.CommandLineFiles)
 			{
 				if (File.Exists(commandLineFile))
