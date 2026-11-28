@@ -25,6 +25,8 @@ namespace cYo.Projects.ComicRack.Engine
 
 		private volatile bool abortScanning;
 
+		private DateTime lastMissingCheck = DateTime.MinValue;
+
 		public bool IsScanning
 		{
 			get
@@ -112,6 +114,7 @@ namespace cYo.Projects.ComicRack.Engine
 		{
 			bool flag = false;
 			bool flag2 = false;
+			int scannedFiles = 0;
 			try
 			{
 				scanCompleted = false;
@@ -128,6 +131,7 @@ namespace cYo.Projects.ComicRack.Engine
 								currentLocation = Path.GetFullPath(scanFile);
 								if (File.Exists(scanFile))
 								{
+									scannedFiles++;
 									ComicScanNotifyEventArgs comicScanNotifyEventArgs = new ComicScanNotifyEventArgs(scanFile);
 									OnScanNotify(comicScanNotifyEventArgs);
 									if (comicScanNotifyEventArgs.Cancel || abortScanning)
@@ -150,6 +154,15 @@ namespace cYo.Projects.ComicRack.Engine
 					{
 					}
 					scanQueue.Remove(scanItem);
+				}
+				// Books marked missing whose file is there after all (marked while their drive was asleep or the file was being
+				// replaced) are looked at again (1.191): before, only showing such a book cleared it, so the Missing Files list kept
+				// books a full scan had just seen.
+				// (after a scan of folders, or every ten minutes: the watch folders' scans of a single new file stay quick)
+				if (scannedFiles >= 50 || DateTime.UtcNow - lastMissingCheck > TimeSpan.FromMinutes(10))
+				{
+					lastMissingCheck = DateTime.UtcNow;
+					RecheckMissing();
 				}
 				if (!flag2)
 				{
@@ -200,6 +213,29 @@ namespace cYo.Projects.ComicRack.Engine
 			}
 		}
 
+		/// <summary>Every linked book marked missing whose drive can be reached and whose file exists is checked again (clearing the mark).</summary>
+		private void RecheckMissing()
+		{
+			DriveChecker driveChecker = new DriveChecker();
+			foreach (ComicBook comicBook in factory.Storage.ToArray())
+			{
+				if (abortScanning)
+				{
+					return;
+				}
+				try
+				{
+					if (comicBook.IsLinked && comicBook.FileIsMissing && driveChecker.IsConnected(comicBook.FilePath) && File.Exists(comicBook.FilePath))
+					{
+						comicBook.RefreshFileProperties();
+					}
+				}
+				catch (Exception)
+				{
+				}
+			}
+		}
+
 		protected virtual void OnScanNotify(ComicScanNotifyEventArgs e)
 		{
 			if (this.ScanNotify != null)
@@ -212,6 +248,10 @@ namespace cYo.Projects.ComicRack.Engine
 		{
 			RefreshInfoOptions refreshInfoOptions = forceRefreshInfo ? RefreshInfoOptions.ForceRefresh : RefreshInfoOptions.DontReadInformation;
 			ComicBook comicBook = factory.Create(file, CreateBookOption.DoNotAdd, refreshInfoOptions);
+			if (comicBook != null && comicBook.IsInContainer && comicBook.FileIsMissing)
+			{
+				comicBook.RefreshFileProperties();      // a library book marked missing whose file the scan has just found (1.191)
+			}
 			if (comicBook != null && !comicBook.IsInContainer && !forceRefreshInfo)
 			{
 				ComicBook comicBook2 = factory.Storage.FindItemByFileNameSize(comicBook.FilePath);
