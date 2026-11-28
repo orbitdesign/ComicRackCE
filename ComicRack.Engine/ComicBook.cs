@@ -2578,6 +2578,21 @@ namespace cYo.Projects.ComicRack.Engine
             try
             {
                 FileInfo fileInfo = new FileInfo(FilePath);
+                if (!fileInfo.Exists)
+                {
+                    // A book is only marked missing when its file is really gone (1.191): not while its drive or share cannot
+                    // be reached (asleep, not mapped yet: nothing is known about the file then), and not when the file is only
+                    // being replaced (an updated file put in place): it is looked for once more a moment later.
+                    if (!RootReachable(FilePath))
+                    {
+                        return;
+                    }
+                    if (!Application.MessageLoop)
+                    {
+                        Thread.Sleep(200);      // not on the window's thread: the second look never holds up the window
+                    }
+                    fileInfo.Refresh();
+                }
                 FileIsMissing = !fileInfo.Exists;
                 if (fileInfo.Exists)
                 {
@@ -2596,9 +2611,30 @@ namespace cYo.Projects.ComicRack.Engine
                     FileCreationTime = fileInfo.CreationTimeUtc;
                 }
             }
+            catch (IOException)
+            {
+                // the file could not be looked at just now (a network error, a busy drive): what was known stays
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
             catch
             {
-                FileIsMissing = true;
+                FileIsMissing = true;       // a path that cannot be a file
+            }
+        }
+
+        /// <summary>Whether the drive or network share a path is on can be reached now (its root folder exists).</summary>
+        private static bool RootReachable(string path)
+        {
+            try
+            {
+                string root = Path.GetPathRoot(path);
+                return !string.IsNullOrEmpty(root) && Directory.Exists(root);
+            }
+            catch
+            {
+                return false;
             }
         }
 
